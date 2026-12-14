@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>XRay_Vision — Wi-Fi Motion Sensing</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #131b2e;
+      --border: #23304f;
+      --text: #e6edf7;
+      --muted: #8fa3c7;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --alert: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .title h1 { margin: 0; font-size: 1.4rem; letter-spacing: 0.02em; }
+    .title p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    button {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.88rem;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0ea5e9; }
+    .badge {
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .badge.calibrating { background: rgba(245, 158, 11, 0.18); color: var(--warn); border: 1px solid var(--warn); }
+    .badge.idle { background: rgba(34, 197, 94, 0.16); color: var(--ok); border: 1px solid var(--ok); }
+    .badge.motion { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid var(--alert); }
+    .banner {
+      display: none;
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #fde68a;
+      font-size: 0.88rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .card .label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .card .value { font-size: 1.45rem; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .card .sub { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+    .charts {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .chart-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    canvas { width: 100%; height: 190px; display: block; }
+    .threshold-box { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+    input[type="range"] { accent-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title">
+        <h1>XRay_Vision — Stage 1 Motion Monitor</h1>
+        <p id="linkInfo">Connecting to sensing engine...</p>
+      </div>
+      <div class="controls">
+        <span id="stateBadge" class="badge calibrating">CALIBRATING</span>
+        <div class="threshold-box">
+          <label for="thresholdSlider">Z-Threshold: <strong id="thresholdVal">3.5</strong></label>
+          <input id="thresholdSlider" type="range" min="1.5" max="10" step="0.5" value="3.5" />
+        </div>
+        <button id="calibrateBtn" class="primary">Recalibrate Quiet Room</button>
+        <button id="simBtn" style="display:none;">Simulate Walk</button>
+      </div>
+    </header>
+
+    <div id="fallbackBanner" class="banner"></div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Raw RSSI</div>
+        <div class="value" id="rssiVal">-- dBm</div>
+        <div class="sub" id="qualityVal">Quality: --%</div>
+      </div>
+      <div class="card">
+        <div class="label">Motion Z-Score</div>
+        <div class="value" id="zVal">0.00</div>
+        <div class="sub" id="energyVal">Energy: 0.000</div>
+      </div>
+      <div class="card">
+        <div class="label">Router Probe RTT</div>
+        <div class="value" id="rttVal">-- ms</div>
+        <div class="sub" id="routerIpVal">Target: --</div>
+      </div>
+      <div class="card">
+        <div class="label">Baseline</div>
+        <div class="value" id="calibVal">0%</div>
+        <div class="sub" id="baselineSub">Mean 0.000 / Std 0.000</div>
+      </div>
+    </div>
+
+    <div class="charts">
+      <div class="chart-panel">
+        <div class="chart-header">
+          <span>Wi-Fi Signal Strength (Raw vs. Hampel-Cleaned RSSI, dBm)</span>
+          <span id="sampleRateLabel">-- Hz</span>
+        </div>
+        <canvas id="rssiCanvas" width="1060" height="190"></canvas>
+      </div>
+      <div class="chart-panel">
+        <div class="chart-header">
+          <span>Bandpass Motion Z-Score vs. Trigger Threshold</span>
+          <span>0.3 – 5.0 Hz motion band</span>
+        </div>
+        <canvas id="zCanvas" width="1060" height="190"></canvas>
+      </div>
+    </div>
+
+    <div class="chart-panel">
+      <div class="chart-header">
+        <span>Recent Motion Events</span>
+        <span id="eventCount">0 events</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Started</th><th>Ended</th><th>Duration</th><th>Peak Z-Score</th></tr>
+        </thead>
+        <tbody id="eventsBody">
+          <tr><td colspan="4" style="color:var(--muted);">No motion events recorded yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const maxPoints = 240;
+    const history = [];
+    let currentThreshold = 3.5;
+
+    const rssiCanvas = document.getElementById("rssiCanvas");
+    const zCanvas = document.getElementById("zCanvas");
+    const rssiCtx = rssiCanvas.getContext("2d");
+    const zCtx = zCanvas.getContext("2d");
+
+    function fmtTime(ts) {
+      return new Date(ts * 1000).toLocaleTimeString();
+    }
+
+    function renderEvents(events) {
+      const tbody = document.getElementById("eventsBody");
+      document.getElementById("eventCount").textContent = `${events.length} event${events.length === 1 ? "" : "s"}`;
+      if (!events.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">No motion events recorded yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = events.slice(0, 12).map(ev => `
+        <tr>
+          <td>${fmtTime(ev.started_at)}</td>
+          <td>${fmtTime(ev.ended_at)}</td>
+          <td>${ev.duration_s.toFixed(1)} s</td>
+          <td>${ev.peak_z.toFixed(2)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function drawSeries(ctx, width, height, valuesList, colors, minY, maxY, thresholdLine) {
+      ctx.clearRect(0, 0, width, height);
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const y = (height / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      const span = Math.max(0.001, maxY - minY);
+      const toY = v => height - ((v - minY) / span) * (height - 16) - 8;
+
+      if (thresholdLine !== null) {
+        const ty = toY(thresholdLine);
+        ctx.save();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = "#ef4444";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, ty);
+        ctx.lineTo(width, ty);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      valuesList.forEach((series, idx) => {
+        if (series.length < 2) return;
+        ctx.strokeStyle = colors[idx];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        series.forEach((val, i) => {
+          const x = (i / (maxPoints - 1)) * width;
+          const y = toY(val);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      });
+
+      ctx.fillStyle = "#8fa3c7";
+      ctx.font = "11px system-ui";
+      ctx.fillText(maxY.toFixed(1), 6, 14);
+      ctx.fillText(minY.toFixed(1), 6, height - 6);
+    }
+
+    function updateCharts() {
+      if (!history.length) return;
+      const rawRssi = history.map(f => f.raw_rssi_dbm);
+      const cleanRssi = history.map(f => f.clean_rssi_dbm);
+      const rssiMin = Math.min(...rawRssi) - 2;
+      const rssiMax = Math.max(...rawRssi) + 2;
+      drawSeries(rssiCtx, rssiCanvas.width, rssiCanvas.height, [rawRssi, cleanRssi], ["#475569", "#38bdf8"], rssiMin, rssiMax, null);
+
+      const zVals = history.map(f => Math.max(0, f.z_score));
+      const zMax = Math.max(currentThreshold + 1.5, ...zVals, 5.0);
+      drawSeries(zCtx, zCanvas.width, zCanvas.height, [zVals], ["#22c55e"], 0, zMax, currentThreshold);
+    }
+
+    function applyFrame(frame) {
+      history.push(frame);
+      if (history.length > maxPoints) history.shift();
+
+      const badge = document.getElementById("stateBadge");
+      badge.className = `badge ${frame.state}`;
+      badge.textContent = frame.state === "motion"
+        ? "MOTION DETECTED"
+        : frame.state === "calibrating"
+          ? `CALIBRATING ${Math.round(frame.calibration_progress * 100)}%`
+          : "QUIET";
+
+      document.getElementById("rssiVal").textContent = `${frame.raw_rssi_dbm.toFixed(1)} dBm`;
+      document.getElementById("qualityVal").textContent = `Quality: ${frame.signal_quality}%`;
+      document.getElementById("zVal").textContent = frame.z_score.toFixed(2);
+      document.getElementById("energyVal").textContent = `Energy: ${frame.motion_energy.toFixed(3)}`;
+      document.getElementById("rttVal").textContent = frame.rtt_ms !== null ? `${frame.rtt_ms.toFixed(1)} ms` : "-- ms";
+      document.getElementById("calibVal").textContent = `${Math.round(frame.calibration_progress * 100)}%`;
+      document.getElementById("baselineSub").textContent =
+        `Mean ${frame.baseline_mean.toFixed(3)} / Std ${frame.baseline_std.toFixed(3)}`;
+      document.getElementById("linkInfo").textContent =
+        `SSID: ${frame.ssid || "n/a"} | BSSID: ${frame.bssid || "n/a"} | Source: ${frame.source}`;
+
+      updateCharts();
+    }
+
+    async function refreshState() {
+      const res = await fetch("/api/state");
+      const data = await res.json();
+      currentThreshold = data.config.z_threshold;
+      document.getElementById("thresholdSlider").value = currentThreshold;
+      document.getElementById("thresholdVal").textContent = currentThreshold.toFixed(1);
+      document.getElementById("routerIpVal").textContent = `Target: ${data.config.router_ip}`;
+      document.getElementById("sampleRateLabel").textContent = `${data.config.sample_rate_hz} Hz`;
+
+      if (data.source_mode === "demo") {
+        document.getElementById("simBtn").style.display = "inline-block";
+        const banner = document.getElementById("fallbackBanner");
+        banner.style.display = "block";
+        banner.textContent = data.fallback_reason
+          ? `Demo mode active (live WLAN unavailable: ${data.fallback_reason})`
+          : "Demo mode active: generating synthetic Wi-Fi walking bursts.";
+      }
+
+      history.length = 0;
+      data.history.slice(-maxPoints).forEach(f => history.push(f));
+      if (data.latest) applyFrame(data.latest);
+      renderEvents(data.events || []);
+    }
+
+    document.getElementById("calibrateBtn").addEventListener("click", async () => {
+      await fetch("/api/calibrate", { method: "POST" });
+    });
+
+    document.getElementById("simBtn").addEventListener("click", async () => {
+      await fetch("/api/simulate-motion", { method: "POST" });
+    });
+
+    document.getElementById("thresholdSlider").addEventListener("change", async (e) => {
+      const val = parseFloat(e.target.value);
+      currentThreshold = val;
+      document.getElementById("thresholdVal").textContent = val.toFixed(1);
+      await fetch("/api/threshold", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ z_threshold: val }),
+      });
+    });
+
+    refreshState().then(() => {
+      const sse = new EventSource("/api/events");
+      let prevState = null;
+      sse.onmessage = (event) => {
+        const frame = JSON.parse(event.data);
+        applyFrame(frame);
+        if (prevState === "motion" && frame.state !== "motion") {
+          fetch("/api/state").then(r => r.json()).then(d => renderEvents(d.events || []));
+        }
+        prevState = frame.state;
+      };
+    });
+  </script>
+</body>
+</html>
